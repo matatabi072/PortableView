@@ -1,0 +1,7 @@
+﻿<Window x:Class="PortableView.Views.KeyCaptureWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="キーの割り当て" Height="150" Width="380" WindowStartupLocation="CenterOwner" ResizeMode="NoResize" Background="{DynamicResource BgBrush}" Foreground="{DynamicResource FgBrush}" xmlns:views="clr-namespace:PortableView.Views">
+  <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+    <TextBlock Text="割り当てたいキーを押してください" FontSize="15" HorizontalAlignment="Center" />
+    <TextBlock Text="Ctrl / Shift / Alt との組み合わせも可能" FontSize="11" Foreground="{DynamicResource FgDimBrush}" HorizontalAlignment="Center" Margin="0,6,0,0" />
+    <TextBlock Text="（Esc でキャンセル）" FontSize="11" Foreground="{DynamicResource FgDimBrush}" HorizontalAlignment="Center" Margin="0,2,0,0" />
+  </StackPanel>
+</Window>

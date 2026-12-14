@@ -1,0 +1,43 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <AssemblyName>PortableView</AssemblyName>
+    <RootNamespace>PortableView</RootNamespace>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>annotations</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <StartupObject>PortableView.Program</StartupObject>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <EnableUnsafeBinaryFormatterSerialization>true</EnableUnsafeBinaryFormatterSerialization>
+  </PropertyGroup>
+  <!-- 配布用ビルドに開発 PC のフォルダー名（PDB の場所）を埋め込まない -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <PathMap>$(MSBuildProjectDirectory)=PortableView</PathMap>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Docnet.Core"><HintPath>lib\Docnet.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="MetadataExtractor"><HintPath>lib\MetadataExtractor.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SharpCompress"><HintPath>lib\SharpCompress.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SharpVectors.Converters.Wpf"><HintPath>lib\SharpVectors.Converters.Wpf.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SharpVectors.Rendering.Wpf"><HintPath>lib\SharpVectors.Rendering.Wpf.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SharpVectors.Runtime.Wpf"><HintPath>lib\SharpVectors.Runtime.Wpf.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SharpVectors.Core"><HintPath>lib\SharpVectors.Core.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SharpVectors.Model"><HintPath>lib\SharpVectors.Model.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SharpVectors.Dom"><HintPath>lib\SharpVectors.Dom.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="SharpVectors.Css"><HintPath>lib\SharpVectors.Css.dll</HintPath><Private>false</Private></Reference>
+    <!-- プラグインの見本は別のプロジェクト（本体には含めない） -->
+    <Compile Remove="PluginSamples\**" />
+    <None Remove="PluginSamples\**" />
+    <None Update="lib\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="LICENSE" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="*.cmd" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

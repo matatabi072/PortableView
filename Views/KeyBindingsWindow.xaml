@@ -1,0 +1,41 @@
+﻿<Window x:Class="PortableView.Views.KeyBindingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="キー割り当て" Height="600" Width="620" WindowStartupLocation="CenterOwner" MinHeight="400" MinWidth="540" Background="{DynamicResource BgBrush}" Foreground="{DynamicResource FgBrush}" xmlns:views="clr-namespace:PortableView.Views">
+  <Grid Margin="12">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+    <TextBlock Grid.Row="0" Margin="2,0,0,8" Text="「変更」= キーを置き換え ／ 「追加」= キーを追加（1つの操作に複数キー可）" Foreground="{DynamicResource FgDimBrush}" FontSize="11" />
+    <Border Grid.Row="1" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Background="{DynamicResource BgPanelBrush}">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <ItemsControl Name="RowsHost" Margin="6">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <Grid Margin="0,1">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="230" />
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <TextBlock VerticalAlignment="Center" FontSize="12" Text="{Binding Name}" />
+                <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource AccentHoverBrush}" TextTrimming="CharacterEllipsis" Text="{Binding Display}" ToolTip="{Binding Display}" />
+                <Button Grid.Column="2" Content="変更" Width="44" Margin="2,1" FontSize="11" Padding="4,2" Tag="{Binding}" Click="Change_Click" />
+                <Button Grid.Column="3" Content="追加" Width="44" Margin="2,1" FontSize="11" Padding="4,2" Tag="{Binding}" Click="Add_Click" />
+                <Button Grid.Column="4" Content="クリア" Width="48" Margin="2,1" FontSize="11" Padding="4,2" Tag="{Binding}" Click="Clear_Click" />
+              </Grid>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Border>
+    <Grid Grid.Row="2" Margin="0,12,0,0">
+      <Button Content="既定に戻す" Width="100" HorizontalAlignment="Left" Click="ResetDefaults_Click" />
+      <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+        <Button Content="OK" Width="80" Margin="0,0,8,0" Click="Ok" />
+        <Button Content="キャンセル" Width="80" Click="Cancel" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

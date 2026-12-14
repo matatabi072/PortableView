@@ -1,0 +1,29 @@
+﻿<Window x:Class="PortableView.Views.AssociationWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="ファイル関連付け" Height="520" Width="420" WindowStartupLocation="CenterOwner" MinHeight="360" MinWidth="360" Background="{DynamicResource BgBrush}" Foreground="{DynamicResource FgBrush}" xmlns:views="clr-namespace:PortableView.Views">
+  <Grid Margin="14">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="*" />
+      <RowDefinition Height="Auto" />
+      <RowDefinition Height="Auto" />
+    </Grid.RowDefinitions>
+    <TextBlock Grid.Row="0" TextWrapping="Wrap" Margin="0,0,0,8" Text="関連付けたい拡張子にチェックして「適用」を押すと、右クリックの「プログラムから開く」一覧に PortableView が登録されます。" />
+    <TextBlock Grid.Row="1" TextWrapping="Wrap" Margin="0,0,0,10" FontSize="11" Foreground="{DynamicResource FgDimBrush}" Text="※ 現在のユーザーのみに登録します（管理者権限不要）。Windowsの仕様上、既に既定アプリが設定済みの拡張子は、最終的な既定化を下の「Windowsの既定アプリ設定」または右クリックメニューから確定してください。" />
+    <Border Grid.Row="2" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Background="{DynamicResource BgPanelBrush}">
+      <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <ItemsControl Name="ExtList" Margin="8">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <CheckBox Margin="2,3" Content="{Binding Ext}" IsChecked="{Binding Selected}" />
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </ScrollViewer>
+    </Border>
+    <Button Grid.Row="3" Content="Windowsの既定アプリ設定を開く" Margin="0,10,0,0" HorizontalAlignment="Left" Padding="10,5" Click="OpenDefaults" />
+    <StackPanel Grid.Row="4" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button Content="適用" Width="80" Margin="0,0,8,0" Click="Apply" />
+      <Button Content="閉じる" Width="80" Click="Close_Click" />
+    </StackPanel>
+  </Grid>
+</Window>

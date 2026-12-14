@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    PortableView プラグインの見本。OFF 形式（.off）の 3D ファイルを読めるようにする。
+    ビルド前に本体（..\..\PortableView.csproj）を debug ビルドしておくこと。
+    出来た SampleOffReader.dll を PortableView.exe と同じ場所の plugins フォルダーに置くと読み込まれる。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <LangVersion>12.0</LangVersion>
+    <GenerateDependencyFile>false</GenerateDependencyFile>
+    <PortableViewDir Condition="'$(PortableViewDir)' == ''">..\..\bin\Debug\net8.0-windows</PortableViewDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 契約 (PortableView.Plugins) を使うために参照する。Private=false で本体の DLL を一緒に出力しない -->
+    <Reference Include="PortableView">
+      <HintPath>$(PortableViewDir)\PortableView.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+</Project>

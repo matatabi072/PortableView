@@ -1,0 +1,27 @@
+# Build output
+bin/
+obj/
+/試用版/
+*.user
+*.suo
+.vs/
+
+# Runtime settings
+settings.json
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*~
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+/scratchpad/
