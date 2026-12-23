@@ -155,9 +155,9 @@ public class ConversionService
 		return bitmapSource;
 	}
 
-	public string SuggestOutputPath(string sourcePath, string targetFormat)
+	public string SuggestOutputPath(string sourcePath, string targetFormat, string? outputFolder = null)
 	{
-		string path = Path.GetDirectoryName(sourcePath) ?? "";
+		string path = outputFolder ?? Path.GetDirectoryName(sourcePath) ?? "";
 		string fileNameWithoutExtension = Path.GetFileNameWithoutExtension(sourcePath);
 		string text = "." + targetFormat.ToLowerInvariant();
 		string text2 = Path.Combine(path, fileNameWithoutExtension + text);

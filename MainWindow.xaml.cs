@@ -109,7 +109,11 @@ public partial class MainWindow : Window
 		base.Closed += delegate
 		{
 			SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+			// 圧縮ファイルの中身を取り出した一時フォルダーを消す
+			_vm.CloseAllArchives();
 		};
+		// 前回の異常終了などで残った一時フォルダーを消す
+		ArchiveFolderService.CleanupStale();
 		base.Width = _appSettings.WindowWidth;
 		base.Height = _appSettings.WindowHeight;
 		if (!double.IsNaN(_appSettings.WindowLeft) && !double.IsNaN(_appSettings.WindowTop))
@@ -533,7 +537,8 @@ public partial class MainWindow : Window
 		}
 		else
 		{
-			_tree.PruneExtras(_vm.CurrentFolder);
+			_tree.PruneExtras(_vm.CurrentFolder, _vm.ArchiveMounts);
+			_tree.EnsureArchiveRows(_vm.CurrentFolder, _vm.ArchiveMounts);
 			RestoreTreeIndicator();
 		}
 	}
@@ -542,7 +547,7 @@ public partial class MainWindow : Window
 	{
 		// While the path is added, keep the top row in place; afterwards keep the current folder in place.
 		_followActive = false;
-		FolderNode? node = _tree.EnsurePath(_vm.CurrentFolder);
+		FolderNode? node = _tree.EnsurePath(_vm.CurrentFolder, _vm.ArchiveMounts);
 		if (node == null)
 		{
 			RestoreTreeIndicator();
@@ -558,7 +563,7 @@ public partial class MainWindow : Window
 	// Current folder visible: select it. Hidden under a collapsed folder (or not listed yet): blink that folder instead.
 	private void RestoreTreeIndicator()
 	{
-		var (node, exact) = _tree.FindDeepest(_vm.CurrentFolder);
+		var (node, exact) = _tree.FindDeepest(_vm.CurrentFolder, _vm.ArchiveMounts);
 		FolderNode? target = null;
 		FolderNode? blink = null;
 		if (node != null)
@@ -725,6 +730,11 @@ public partial class MainWindow : Window
 		// The user is working in the tree: keep the rows they look at in place.
 		_followActive = false;
 		_tree.Toggle(node);
+		if (!_vm.ExpandTreeToFolder)
+		{
+			// 圧縮ファイルのあるフォルダーを開いたら、その行を出す
+			_tree.EnsureArchiveRows(_vm.CurrentFolder, _vm.ArchiveMounts);
+		}
 	}
 
 	// The row handles the left button itself. If the list handled it, it would capture the mouse and
@@ -796,11 +806,26 @@ public partial class MainWindow : Window
 
 	private void FolderTree_PreviewKeyDown(object sender, KeyEventArgs e)
 	{
+		// ツリーでは「圧縮ファイルの中を開く」を効かせない（表示中の圧縮ファイルに思わず入らないよう、今までどおり何もしない）
+		Key key = KeyBindingDefs.NormalizeKey((e.Key == Key.System) ? e.SystemKey : e.Key);
+		ModifierKeys mods = Keyboard.Modifiers & (ModifierKeys.Alt | ModifierKeys.Control | ModifierKeys.Shift);
+		if (_keyLookup.TryGetValue((mods, key), out string? action) && action == "OpenArchive")
+		{
+			// そのキーが矢印などツリーで使うキーなら、ツリーの操作に回す。どちらにしても窓へは渡さない
+			MoveInTree(e);
+			e.Handled = true;
+			return;
+		}
 		if (TryExecuteKey(e))
 		{
 			e.Handled = true;
 			return;
 		}
+		MoveInTree(e);
+	}
+
+	private void MoveInTree(KeyEventArgs e)
+	{
 		// Keys not assigned to an action move like the old tree view.
 		if (Keyboard.Modifiers != ModifierKeys.None)
 		{
@@ -990,6 +1015,10 @@ public partial class MainWindow : Window
 				}
 			}
 		}
+		// 「中をフォルダーのように開く」の案内に、今の設定のキーを出す（割り当てが無ければ出さない）
+		string open = _keyBindings.TryGetValue("OpenArchive", out string? g) ? g : "";
+		List<string> valid = open.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Where((string s) => KeyBindingDefs.TryParseGesture(s, out _, out _)).ToList();
+		_vm.OpenArchiveKeyText = (valid.Count > 0) ? KeyBindingDefs.ToDisplay(string.Join(",", valid)) : null;
 	}
 
 	private bool TryExecuteKey(KeyEventArgs e)
@@ -1171,6 +1200,12 @@ public partial class MainWindow : Window
 				if (id == "EnterFolder")
 				{
 					_vm.GoToFirstSubFolder();
+				}
+				break;
+			case 'n':
+				if (id == "OpenArchive")
+				{
+					_vm.EnterArchive();
 				}
 				break;
 			case 'P':
@@ -1451,6 +1486,22 @@ public partial class MainWindow : Window
 		_isPanning = false;
 		ImageScroller.ReleaseMouseCapture();
 		base.Cursor = Cursors.Arrow;
+	}
+
+	// 圧縮ファイルをダブルクリックすると、中をフォルダーのように開く
+	private void ThumbItem_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+	{
+		if (sender is ListBoxItem { DataContext: FileItem item } && (item.Type == FileType.Zip || item.Type == FileType.Rar))
+		{
+			e.Handled = true;
+			_vm.EnterArchive(item);
+		}
+	}
+
+	private void ArchiveEntries_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+	{
+		e.Handled = true;
+		_vm.EnterArchive();
 	}
 
 	private void ThumbnailList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -1871,7 +1922,7 @@ public partial class MainWindow : Window
 		MenuItem menuItem = new MenuItem
 		{
 			Header = (_vm.IsCurrentFolderFavorite ? "現在のフォルダーをお気に入りから削除" : "現在のフォルダーをお気に入りに追加"),
-			IsEnabled = !string.IsNullOrEmpty(_vm.CurrentFolder)
+			IsEnabled = (!string.IsNullOrEmpty(_vm.CurrentFolder) && !_vm.IsInArchive)
 		};
 		menuItem.Click += ToggleFavorite_Click;
 		FavoritesMenu.Items.Add(menuItem);
@@ -2050,11 +2101,13 @@ public partial class MainWindow : Window
 		_appSettings.MediaVolume = _vm.MediaVolume;
 		_appSettings.KeyBindings = new Dictionary<string, string>(_keyBindings);
 		_appSettings.ThumbnailSize = _vm.ThumbnailSize;
-		if (!string.IsNullOrEmpty(_vm.CurrentFolder))
+		// 圧縮ファイルの中を開いていたら、一時フォルダーではなく圧縮ファイルの場所を記録する
+		var (lastFolder, lastFile) = _vm.GetLocationForSettings();
+		if (!string.IsNullOrEmpty(lastFolder))
 		{
-			_appSettings.LastFolder = _vm.CurrentFolder;
+			_appSettings.LastFolder = lastFolder;
 		}
-		_appSettings.LastFile = _vm.SelectedFile?.FullPath ?? "";
+		_appSettings.LastFile = lastFile;
 		_settings.Save(_appSettings);
 	}
 }

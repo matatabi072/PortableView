@@ -35,6 +35,12 @@
     <!-- プラグインの見本は別のプロジェクト（本体には含めない） -->
     <Compile Remove="PluginSamples\**" />
     <None Remove="PluginSamples\**" />
+    <!-- 試験用の作業フォルダー（.gitignore 済み）はビルドに含めない -->
+    <Compile Remove="work\**" />
+    <None Remove="work\**" />
+    <Page Remove="work\**" />
+    <ApplicationDefinition Remove="work\**" />
+    <Resource Remove="work\**" />
     <None Update="lib\**" CopyToOutputDirectory="PreserveNewest" />
     <None Update="LICENSE" CopyToOutputDirectory="PreserveNewest" />
     <None Update="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />

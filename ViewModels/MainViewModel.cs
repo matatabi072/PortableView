@@ -82,6 +82,13 @@ public partial class MainViewModel : INotifyPropertyChanged
 
 	private string _currentFolder = "";
 
+	/// <summary>フォルダーのように開いている圧縮ファイル（外側から順）。今のフォルダーを含むものだけが残る。</summary>
+	private readonly List<ArchiveMount> _mounts = new List<ArchiveMount>();
+
+	private CancellationTokenSource? _extractCts;
+
+	private FileItem? _extractingItem;
+
 	private string _statusText = "準備完了";
 
 	private string? _noticeText;
@@ -208,6 +215,12 @@ public partial class MainViewModel : INotifyPropertyChanged
 					return;
 				}
 				_selectedFile = value;
+				if (_extractingItem != null && _extractingItem != value)
+				{
+					// 展開中に別のファイルへ移ったら、あとから圧縮ファイルの中へ飛ばないよう取りやめる
+					_extractCts?.Cancel();
+					StatusText = "展開を取りやめました";
+				}
 				OnChanged("SelectedFile");
 				ResetAdjustments();
 				LoadFileAsync(value);
@@ -329,6 +342,29 @@ public partial class MainViewModel : INotifyPropertyChanged
 		}
 	}
 
+	/// <summary>中身の一覧に表示できるファイルがある（「Enter で開く」の案内を出す）。壊れている・表示できる物が無いときは出さない。</summary>
+	private string? _openArchiveKeyText = "Enter";
+
+	/// <summary>「中をフォルダーのように開く」に割り当てたキーの表示名（割り当てが無ければ null）。キー設定から渡される。</summary>
+	public string? OpenArchiveKeyText
+	{
+		get
+		{
+			return _openArchiveKeyText;
+		}
+		set
+		{
+			_openArchiveKeyText = value;
+			OnChanged("OpenArchiveKeyText");
+			OnChanged("ArchiveOpenHint");
+		}
+	}
+
+	/// <summary>圧縮ファイルの中を開く方法の案内（キーの割り当てが無ければダブルクリックだけ）。</summary>
+	public string ArchiveOpenHint => (_openArchiveKeyText != null) ? (_openArchiveKeyText + " キーかダブルクリックで、中をフォルダーのように開きます") : "ダブルクリックで、中をフォルダーのように開きます";
+
+	public bool ArchiveCanOpen => _archiveEntries != null && _archiveEntries.Any((string e) => !e.StartsWith("⚠") && !e.EndsWith("\\") && ImageLoaderService.IsSupported(Path.GetExtension(e)));
+
 	public List<string>? ArchiveEntries
 	{
 		get
@@ -339,6 +375,7 @@ public partial class MainViewModel : INotifyPropertyChanged
 		{
 			_archiveEntries = value;
 			OnChanged("ArchiveEntries");
+			OnChanged("ArchiveCanOpen");
 		}
 	}
 
@@ -543,6 +580,167 @@ public partial class MainViewModel : INotifyPropertyChanged
 		{
 			_currentFolder = value;
 			OnChanged("CurrentFolder");
+			OnChanged("DisplayFolder");
+		}
+	}
+
+	/// <summary>画面に出す今の場所。圧縮ファイルの中なら「〇〇.zip\中のフォルダー」の形（一時フォルダーの場所は見せない）。</summary>
+	public string DisplayFolder => ToDisplayPath(CurrentFolder);
+
+	/// <summary>圧縮ファイルの中を開いているか。</summary>
+	public bool IsInArchive => _mounts.Count > 0;
+
+	/// <summary>開いている圧縮ファイル（外側から順）。フォルダー一覧が、圧縮ファイルの行を出すのに使う。</summary>
+	public IReadOnlyList<ArchiveMount> ArchiveMounts => _mounts.ToList();
+
+	private static bool IsUnder(string path, string root)
+	{
+		try
+		{
+			string p = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+			string r = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar);
+			return p.Equals(r, StringComparison.OrdinalIgnoreCase) || p.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	private static bool SamePath(string a, string b)
+	{
+		try
+		{
+			return string.Equals(Path.GetFullPath(a).TrimEnd(Path.DirectorySeparatorChar), Path.GetFullPath(b).TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase);
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	/// <summary>一時フォルダーの中の場所を、圧縮ファイルの場所に置き換えた表示用の文字列にする。</summary>
+	public string ToDisplayPath(string path)
+	{
+		if (string.IsNullOrEmpty(path))
+		{
+			return path;
+		}
+		for (int i = _mounts.Count - 1; i >= 0; i--)
+		{
+			ArchiveMount m = _mounts[i];
+			if (IsUnder(path, m.TempRoot))
+			{
+				string rel = Path.GetRelativePath(m.TempRoot, path);
+				string archive = ToDisplayPath(m.ArchivePath);
+				return (rel == ".") ? archive : Path.Combine(archive, rel);
+			}
+		}
+		return path;
+	}
+
+	/// <summary>
+	/// 終了時に記録する場所。圧縮ファイルの中なら、一時フォルダーではなく一番外側の圧縮ファイルとそのフォルダー。
+	/// </summary>
+	public (string Folder, string File) GetLocationForSettings()
+	{
+		if (_mounts.Count > 0)
+		{
+			string archive = _mounts[0].ArchivePath;
+			return (Path.GetDirectoryName(archive) ?? "", archive);
+		}
+		return (CurrentFolder, SelectedFile?.FullPath ?? "");
+	}
+
+	/// <summary>今のフォルダーを含まなくなった圧縮ファイルを閉じ、一時フォルダーを消す。</summary>
+	private void PruneMounts(string folder)
+	{
+		bool changed = false;
+		while (_mounts.Count > 0 && !IsUnder(folder, _mounts[_mounts.Count - 1].TempRoot))
+		{
+			ArchiveMount m = _mounts[_mounts.Count - 1];
+			_mounts.RemoveAt(_mounts.Count - 1);
+			// 再生中の動画などがまだ開いていることがあるので、少し待って何度か試す
+			ArchiveFolderService.DeleteLater(m.TempRoot);
+			changed = true;
+		}
+		if (changed)
+		{
+			OnChanged("IsInArchive");
+			OnChanged("DisplayFolder");
+		}
+	}
+
+	/// <summary>終了時: 開いている圧縮ファイルの一時フォルダーをすべて消す（消せなかったものは次の起動時に消す）。</summary>
+	public void CloseAllArchives()
+	{
+		_extractCts?.Cancel();
+		foreach (ArchiveMount m in _mounts)
+		{
+			ArchiveFolderService.Delete(m.TempRoot);
+		}
+		_mounts.Clear();
+	}
+
+	/// <summary>圧縮ファイルの中に、フォルダーのように入る（Enter・ダブルクリック）。</summary>
+	public async void EnterArchive(FileItem? item = null)
+	{
+		item ??= SelectedFile;
+		if (item == null || (item.Type != FileType.Zip && item.Type != FileType.Rar) || _extractingItem != null)
+		{
+			return;
+		}
+		_extractCts?.Cancel();
+		CancellationTokenSource cts = (_extractCts = new CancellationTokenSource());
+		_extractingItem = item;
+		string archivePath = item.FullPath;
+		string name = item.FileName;
+		StatusText = "展開しています… " + name;
+		Progress<(int done, int total)> progress = new Progress<(int done, int total)>(delegate((int done, int total) p)
+		{
+			if (!cts.IsCancellationRequested)
+			{
+				StatusText = $"展開しています… {p.done} / {p.total} — {name}";
+			}
+		});
+		ArchiveFolderService.Result r;
+		try
+		{
+			r = await Task.Run(() => ArchiveFolderService.Extract(archivePath, progress, cts.Token));
+		}
+		finally
+		{
+			_extractingItem = null;
+		}
+		if (r.Canceled || cts.IsCancellationRequested)
+		{
+			if (r.Mount != null)
+			{
+				ArchiveFolderService.DeleteLater(r.Mount.TempRoot);
+			}
+			return;
+		}
+		if (r.Mount == null)
+		{
+			string msg = r.Error ?? "圧縮ファイルを開けませんでした";
+			StatusText = msg + " — " + name;
+			ShowNotice(msg);
+			return;
+		}
+		_mounts.Add(r.Mount);
+		OnChanged("IsInArchive");
+		LoadFolder(r.Mount.TempRoot);
+		if (!SamePath(CurrentFolder, r.Mount.TempRoot))
+		{
+			// EXIF の未保存の確認で取りやめた
+			_mounts.Remove(r.Mount);
+			ArchiveFolderService.DeleteLater(r.Mount.TempRoot);
+			OnChanged("IsInArchive");
+			return;
+		}
+		if (r.Skipped > 0)
+		{
+			ShowNotice($"パスワード付き・壊れている・大きすぎるなどで、取り出せなかったファイルが {r.Skipped} 件あります");
 		}
 	}
 
@@ -1074,6 +1272,11 @@ public partial class MainViewModel : INotifyPropertyChanged
 
 	public void ToggleCurrentFolderFavorite()
 	{
+		if (IsInArchive)
+		{
+			StatusText = "圧縮ファイルの中は、お気に入りに追加できません";
+			return;
+		}
 		if (!string.IsNullOrEmpty(CurrentFolder) && Directory.Exists(CurrentFolder))
 		{
 			string text = Favorites.FirstOrDefault((string f) => string.Equals(f, CurrentFolder, StringComparison.OrdinalIgnoreCase));
@@ -1120,6 +1323,11 @@ public partial class MainViewModel : INotifyPropertyChanged
 				return;
 			}
 			string current = Path.GetFullPath(CurrentFolder).TrimEnd(Path.DirectorySeparatorChar);
+			if (_mounts.Count > 0 && SamePath(current, _mounts[_mounts.Count - 1].TempRoot))
+			{
+				StatusText = "圧縮ファイルの一番上の階層です（同じ階層のフォルダーはありません）";
+				return;
+			}
 			string directoryName = Path.GetDirectoryName(current);
 			if (string.IsNullOrEmpty(directoryName))
 			{
@@ -1334,7 +1542,12 @@ public partial class MainViewModel : INotifyPropertyChanged
 			{
 			}
 		}
+		if (_extractingItem != null)
+		{
+			_extractCts?.Cancel();
+		}
 		CurrentFolder = folder;
+		PruneMounts(folder);
 		_thumbCts?.Cancel();
 		_thumbCts = new CancellationTokenSource();
 		Thumbnails.Clear();
@@ -1385,7 +1598,7 @@ public partial class MainViewModel : INotifyPropertyChanged
 		{
 			ClearViewer();
 		}
-		StatusText = $"{list.Count} ファイル — {folder}";
+		StatusText = $"{list.Count} ファイル — {DisplayFolder}";
 	}
 
 	private void ClearViewer()
@@ -1400,6 +1613,13 @@ public partial class MainViewModel : INotifyPropertyChanged
 		IsPagedMode = false;
 		_archivePages = null;
 		_archivePath = "";
+		// 表示するファイルが無くなったら、動画・音声も止めて画面から消す（残ると再生が続いていた）
+		CurrentMediaPath = null;
+		IsMediaMode = false;
+		// 画像・SVG・圧縮ファイル用の表示も戻す（「アーカイブ内容」の見出しなどが空の画面に残っていた）
+		IsBitmapMode = false;
+		IsSvgMode = false;
+		IsArchiveMode = false;
 		ResetModelState(FileType.Unknown);
 		ClearExifPanel();
 	}
@@ -1497,7 +1717,7 @@ public partial class MainViewModel : INotifyPropertyChanged
 			else
 			{
 				ArchiveEntries = list;
-				StatusText = $"{item.FileName}  {list.Count} 項目";
+				StatusText = ArchiveCanOpen ? $"{item.FileName}  {list.Count} 項目　（{((_openArchiveKeyText != null) ? (_openArchiveKeyText + " か") : "")}ダブルクリックで中をフォルダーのように開きます）" : $"{item.FileName}  {list.Count} 項目";
 			}
 			return;
 		}
@@ -1695,7 +1915,8 @@ public partial class MainViewModel : INotifyPropertyChanged
 		ExifComment = exifEditFields.Comment;
 		ExifCopyright = exifEditFields.Copyright;
 		ExifDateTaken = exifEditFields.DateTaken;
-		CanEditExif = ExifService.CanEditFile(path);
+		// 圧縮ファイルの中は取り出したコピーなので、書き換えられないようにする
+		CanEditExif = !IsInArchive && ExifService.CanEditFile(path);
 		_loadedExif = exifEditFields;
 	}
 
@@ -1894,6 +2115,13 @@ public partial class MainViewModel : INotifyPropertyChanged
 		{
 			if (!string.IsNullOrEmpty(CurrentFolder))
 			{
+				if (_mounts.Count > 0 && SamePath(CurrentFolder, _mounts[_mounts.Count - 1].TempRoot))
+				{
+					// 圧縮ファイルの一番上から上がると、元のフォルダーに戻り、その圧縮ファイルを選ぶ
+					string archive = _mounts[_mounts.Count - 1].ArchivePath;
+					LoadFolder(Path.GetDirectoryName(archive) ?? "", archive);
+					return;
+				}
 				string directoryName = Path.GetDirectoryName(Path.GetFullPath(CurrentFolder).TrimEnd(Path.DirectorySeparatorChar));
 				if (string.IsNullOrEmpty(directoryName))
 				{
@@ -1952,7 +2180,9 @@ public partial class MainViewModel : INotifyPropertyChanged
 		}
 		try
 		{
-			Process.Start("explorer.exe", "/select,\"" + SelectedFile.FullPath + "\"");
+			// 圧縮ファイルの中では、一時フォルダーではなく圧縮ファイルそのものを示す
+			string target = (_mounts.Count > 0) ? _mounts[0].ArchivePath : SelectedFile.FullPath;
+			Process.Start("explorer.exe", "/select,\"" + target + "\"");
 		}
 		catch
 		{
@@ -1967,8 +2197,9 @@ public partial class MainViewModel : INotifyPropertyChanged
 		}
 		try
 		{
-			System.Windows.Clipboard.SetText(SelectedFile.FullPath);
-			StatusText = "パスをコピーしました: " + SelectedFile.FullPath;
+			string path = ToDisplayPath(SelectedFile.FullPath);
+			System.Windows.Clipboard.SetText(path);
+			StatusText = "パスをコピーしました: " + path;
 		}
 		catch
 		{
@@ -1979,6 +2210,11 @@ public partial class MainViewModel : INotifyPropertyChanged
 	{
 		if (SelectedFile == null)
 		{
+			return;
+		}
+		if (IsInArchive)
+		{
+			StatusText = "圧縮ファイルの中のファイルは、EXIF を消去できません";
 			return;
 		}
 		if (!ExifService.CanEditFile(SelectedFile.FullPath))
@@ -2003,6 +2239,11 @@ public partial class MainViewModel : INotifyPropertyChanged
 	{
 		if (SelectedFile == null)
 		{
+			return;
+		}
+		if (IsInArchive)
+		{
+			StatusText = "圧縮ファイルの中のファイルは削除できません";
 			return;
 		}
 		string fullPath = SelectedFile.FullPath;
@@ -2054,7 +2295,9 @@ public partial class MainViewModel : INotifyPropertyChanged
 	{
 		if (SelectedFile != null)
 		{
-			new ConvertWindow(SelectedFile.FullPath, _conversionService).ShowDialog();
+			// 圧縮ファイルの中から変換したものは、圧縮ファイルと同じフォルダーに保存する
+			string? outputFolder = (_mounts.Count > 0) ? Path.GetDirectoryName(_mounts[0].ArchivePath) : null;
+			new ConvertWindow(SelectedFile.FullPath, _conversionService, outputFolder, ToDisplayPath(SelectedFile.FullPath)).ShowDialog();
 		}
 	}
 
@@ -2065,7 +2308,7 @@ public partial class MainViewModel : INotifyPropertyChanged
 
 	private bool TrySaveExif()
 	{
-		if (SelectedFile == null)
+		if (SelectedFile == null || IsInArchive)
 		{
 			return false;
 		}
@@ -2092,7 +2335,7 @@ public partial class MainViewModel : INotifyPropertyChanged
 
 	private void DeleteBackup()
 	{
-		if (SelectedFile != null)
+		if (SelectedFile != null && !IsInArchive)
 		{
 			string backupPath = ExifService.GetBackupPath(SelectedFile.FullPath);
 			if (!File.Exists(backupPath))

@@ -8,6 +8,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
+using PortableView.Services;
 
 namespace PortableView.Models;
 
@@ -25,13 +26,16 @@ public sealed class FolderNode : INotifyPropertyChanged
 
 	private bool _isBlinking;
 
-	public FolderNode(string path, string name, FolderNode? parent, bool isPlaceholder = false)
+	public FolderNode(string path, string name, FolderNode? parent, bool isPlaceholder = false, bool isArchive = false)
 	{
 		Path = path;
 		_name = name;
 		Parent = parent;
 		Depth = (parent == null) ? 0 : (parent.Depth + 1);
 		IsPlaceholder = isPlaceholder;
+		IsArchive = isArchive;
+		// 圧縮ファイルの行は、中身を取り出した一時フォルダーを開くが、並びは圧縮ファイルの名前で決める
+		SortKey = isArchive && parent != null ? System.IO.Path.Combine(parent.Path, name) : path;
 	}
 
 	public string Path { get; }
@@ -41,6 +45,12 @@ public sealed class FolderNode : INotifyPropertyChanged
 	public int Depth { get; }
 
 	public bool IsPlaceholder { get; }
+
+	/// <summary>フォルダーのように開いた圧縮ファイル（Path は中身を取り出した一時フォルダー）。</summary>
+	public bool IsArchive { get; }
+
+	/// <summary>同じ階層での並び順に使う名前。</summary>
+	public string SortKey { get; }
 
 	public string Name
 	{
@@ -56,7 +66,7 @@ public sealed class FolderNode : INotifyPropertyChanged
 		}
 	}
 
-	public string Display => IsPlaceholder ? "読み込み中…" : ("📁 " + _name);
+	public string Display => IsPlaceholder ? "読み込み中…" : ((IsArchive ? "🗜 " : "📁 ") + _name);
 
 	public Thickness IndentMargin => new Thickness(Depth * IndentWidth, 0.0, 0.0, 0.0);
 
@@ -308,7 +318,7 @@ public sealed class FolderTreeModel
 
 	private static FolderNode? FindChild(FolderNode parent, string name)
 	{
-		return parent.Children?.FirstOrDefault((FolderNode c) => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+		return parent.Children?.FirstOrDefault((FolderNode c) => !c.IsArchive && string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
 	}
 
 	/// <summary>
@@ -316,17 +326,55 @@ public sealed class FolderTreeModel
 	/// (the folder itself is not expanded). Only the path is added now; the other folders of each level
 	/// are listed in the background and added later.
 	/// </summary>
-	public FolderNode? EnsurePath(string folder)
+	public FolderNode? EnsurePath(string folder, IReadOnlyList<ArchiveMount>? mounts = null)
 	{
-		if (!SplitPath(folder, out string root, out string[] segments))
+		mounts ??= Array.Empty<ArchiveMount>();
+		// 圧縮ファイルの中なら、ドライブから圧縮ファイルのあるフォルダーまでは本物の場所、その先は圧縮ファイルの行と中のフォルダー
+		string start = (mounts.Count > 0) ? (System.IO.Path.GetDirectoryName(mounts[0].ArchivePath) ?? "") : folder;
+		if (!SplitPath(start, out string root, out string[] segments))
 		{
 			return null;
 		}
 		// Rows are rebuilt only when something changed: this runs on every file switch.
-		bool changed = PruneExtrasCore(folder);
+		bool changed = PruneExtrasCore(KeepPaths(folder, mounts));
 		int rootCount = _roots.Count;
 		FolderNode node = GetOrAddRoot(root);
 		changed |= _roots.Count != rootCount;
+		node = Descend(node, segments, ref changed);
+		for (int i = 0; i < mounts.Count; i++)
+		{
+			ArchiveMount m = mounts[i];
+			FolderNode? arch = FindArchiveChild(node, m);
+			if (arch == null)
+			{
+				arch = new FolderNode(m.TempRoot, System.IO.Path.GetFileName(m.ArchivePath), node, isPlaceholder: false, isArchive: true);
+				// 開いている間だけ出す（離れたら消す）
+				MarkExtra(arch);
+				node.Children ??= new List<FolderNode>();
+				InsertSorted(node.Children, arch);
+				changed = true;
+			}
+			ExpandOnPath(node, ref changed);
+			node = arch;
+			string target = (i + 1 < mounts.Count) ? (System.IO.Path.GetDirectoryName(mounts[i + 1].ArchivePath) ?? "") : folder;
+			node = Descend(node, RelativeSegments(m.TempRoot, target), ref changed);
+		}
+		if (node.Children == null && !node.HasChildren && !node.CheckQueued)
+		{
+			// The folder itself: find out whether it gets an arrow.
+			node.CheckQueued = true;
+			EnqueueCheck(new List<FolderNode> { node });
+		}
+		if (changed)
+		{
+			RebuildRows();
+		}
+		return node;
+	}
+
+	// Adds the path below node (only the path), expanding each folder on the way.
+	private FolderNode Descend(FolderNode node, string[] segments, ref bool changed)
+	{
 		foreach (string seg in segments)
 		{
 			FolderNode? child = FindChild(node, seg);
@@ -342,57 +390,164 @@ public sealed class FolderTreeModel
 				InsertSorted(node.Children, child);
 				changed = true;
 			}
-			node.HasChildren = true;
-			if (!node.IsExpanded)
-			{
-				node.IsExpanded = true;
-				changed = true;
-			}
-			RequestList(node);
+			ExpandOnPath(node, ref changed);
 			node = child;
 		}
-		if (node.Children == null && !node.HasChildren && !node.CheckQueued)
+		return node;
+	}
+
+	private void ExpandOnPath(FolderNode node, ref bool changed)
+	{
+		node.HasChildren = true;
+		if (!node.IsExpanded)
 		{
-			// The folder itself: find out whether it gets an arrow.
-			node.CheckQueued = true;
-			EnqueueCheck(new List<FolderNode> { node });
+			node.IsExpanded = true;
+			changed = true;
+		}
+		RequestList(node);
+	}
+
+	private static FolderNode? FindArchiveChild(FolderNode parent, ArchiveMount m)
+	{
+		string key = m.TempRoot.TrimEnd(Sep);
+		return parent.Children?.FirstOrDefault((FolderNode c) => c.IsArchive && string.Equals(c.Path.TrimEnd(Sep), key, StringComparison.OrdinalIgnoreCase));
+	}
+
+	// Folder names from root down to target (empty when target is root or not inside it).
+	private static string[] RelativeSegments(string root, string target)
+	{
+		try
+		{
+			string r = System.IO.Path.GetFullPath(root).TrimEnd(Sep);
+			string t = System.IO.Path.GetFullPath(target).TrimEnd(Sep);
+			if (t.StartsWith(r + Sep, StringComparison.OrdinalIgnoreCase))
+			{
+				return t.Substring(r.Length + 1).Split(Sep, StringSplitOptions.RemoveEmptyEntries);
+			}
+		}
+		catch
+		{
+		}
+		return Array.Empty<string>();
+	}
+
+	// The places that keep their extra rows: the current folder and each opened archive (it sits in the folder above).
+	private static List<string> KeepPaths(string folder, IReadOnlyList<ArchiveMount>? mounts)
+	{
+		List<string> list = new List<string> { folder };
+		if (mounts != null)
+		{
+			list.AddRange(mounts.Select((ArchiveMount m) => m.ArchivePath));
+		}
+		return list;
+	}
+
+	/// <summary>
+	/// 「開いたフォルダーまで自動で展開」を切っているとき用: 開いている圧縮ファイルの行を、そのある場所が
+	/// ツリーで開いて見えているときだけ足す（ほかのフォルダーは開かない）。
+	/// </summary>
+	public void EnsureArchiveRows(string folder, IReadOnlyList<ArchiveMount>? mounts)
+	{
+		if (mounts == null || mounts.Count == 0)
+		{
+			return;
+		}
+		if (!SplitPath(System.IO.Path.GetDirectoryName(mounts[0].ArchivePath) ?? "", out string root, out string[] segments))
+		{
+			return;
+		}
+		FolderNode? node = FindRoot(root);
+		foreach (string seg in segments)
+		{
+			if (node == null)
+			{
+				return;
+			}
+			node = FindChild(node, seg);
+		}
+		bool changed = false;
+		for (int i = 0; i < mounts.Count && node != null; i++)
+		{
+			if (!node.IsExpanded || !IsShown(node))
+			{
+				break;
+			}
+			ArchiveMount m = mounts[i];
+			FolderNode? arch = FindArchiveChild(node, m);
+			if (arch == null)
+			{
+				arch = new FolderNode(m.TempRoot, System.IO.Path.GetFileName(m.ArchivePath), node, isPlaceholder: false, isArchive: true);
+				MarkExtra(arch);
+				node.Children ??= new List<FolderNode>();
+				InsertSorted(node.Children, arch);
+				// 中にフォルダーがあれば ▶ を出す
+				arch.CheckQueued = true;
+				EnqueueCheck(new List<FolderNode> { arch });
+				changed = true;
+			}
+			node = arch;
+			if (i + 1 < mounts.Count)
+			{
+				foreach (string seg in RelativeSegments(m.TempRoot, System.IO.Path.GetDirectoryName(mounts[i + 1].ArchivePath) ?? ""))
+				{
+					node = (node == null) ? null : FindChild(node, seg);
+				}
+			}
 		}
 		if (changed)
 		{
 			RebuildRows();
 		}
-		return node;
+	}
+
+	// The row is on screen: every folder above it is expanded.
+	private static bool IsShown(FolderNode node)
+	{
+		for (FolderNode? p = node.Parent; p != null; p = p.Parent)
+		{
+			if (!p.IsExpanded)
+			{
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/// <summary>Removes hidden/system folders that were shown only for an earlier path.</summary>
-	public void PruneExtras(string currentFolder)
+	public void PruneExtras(string currentFolder, IReadOnlyList<ArchiveMount>? mounts = null)
 	{
-		if (PruneExtrasCore(currentFolder))
+		if (PruneExtrasCore(KeepPaths(currentFolder, mounts)))
 		{
 			RebuildRows();
 		}
 	}
 
-	private bool PruneExtrasCore(string currentFolder)
+	private bool PruneExtrasCore(List<string> currentPaths)
 	{
 		if (_extras.Count == 0)
 		{
 			return false;
 		}
-		string cur = "";
-		try
+		List<string> curs = new List<string>();
+		foreach (string c in currentPaths)
 		{
-			cur = string.IsNullOrEmpty(currentFolder) ? "" : System.IO.Path.GetFullPath(currentFolder).TrimEnd(Sep);
-		}
-		catch
-		{
+			try
+			{
+				if (!string.IsNullOrEmpty(c))
+				{
+					curs.Add(System.IO.Path.GetFullPath(c).TrimEnd(Sep));
+				}
+			}
+			catch
+			{
+			}
 		}
 		bool removed = false;
 		for (int i = _extras.Count - 1; i >= 0; i--)
 		{
 			FolderNode e = _extras[i];
 			string p = e.Path.TrimEnd(Sep);
-			bool onPath = cur.Equals(p, StringComparison.OrdinalIgnoreCase) || cur.StartsWith(p + Sep, StringComparison.OrdinalIgnoreCase);
+			bool onPath = curs.Any((string cur) => cur.Equals(p, StringComparison.OrdinalIgnoreCase) || cur.StartsWith(p + Sep, StringComparison.OrdinalIgnoreCase));
 			if (!onPath)
 			{
 				FolderNode? parent = e.Parent;
@@ -456,9 +611,11 @@ public sealed class FolderTreeModel
 	}
 
 	/// <summary>The deepest already-known folder on the path, and whether it is the folder itself.</summary>
-	public (FolderNode? node, bool exact) FindDeepest(string folder)
+	public (FolderNode? node, bool exact) FindDeepest(string folder, IReadOnlyList<ArchiveMount>? mounts = null)
 	{
-		if (!SplitPath(folder, out string root, out string[] segments))
+		mounts ??= Array.Empty<ArchiveMount>();
+		string start = (mounts.Count > 0) ? (System.IO.Path.GetDirectoryName(mounts[0].ArchivePath) ?? "") : folder;
+		if (!SplitPath(start, out string root, out string[] segments))
 		{
 			return (null, false);
 		}
@@ -475,6 +632,25 @@ public sealed class FolderTreeModel
 				return (node, false);
 			}
 			node = child;
+		}
+		for (int i = 0; i < mounts.Count; i++)
+		{
+			FolderNode? arch = FindArchiveChild(node, mounts[i]);
+			if (arch == null)
+			{
+				return (node, false);
+			}
+			node = arch;
+			string target = (i + 1 < mounts.Count) ? (System.IO.Path.GetDirectoryName(mounts[i + 1].ArchivePath) ?? "") : folder;
+			foreach (string seg in RelativeSegments(mounts[i].TempRoot, target))
+			{
+				FolderNode? child = FindChild(node, seg);
+				if (child == null)
+				{
+					return (node, false);
+				}
+				node = child;
+			}
 		}
 		return (node, true);
 	}
@@ -532,7 +708,7 @@ public sealed class FolderTreeModel
 	private static void InsertSorted(List<FolderNode> list, FolderNode node)
 	{
 		int i = 0;
-		while (i < list.Count && PortableView.Services.ArchiveService.Natural.Compare(list[i].Path, node.Path) < 0)
+		while (i < list.Count && PortableView.Services.ArchiveService.Natural.Compare(list[i].SortKey, node.SortKey) < 0)
 		{
 			i++;
 		}
@@ -745,7 +921,7 @@ public sealed class FolderTreeModel
 		List<FolderNode> existing = parent.Children ?? new List<FolderNode>();
 		foreach (FolderNode n in listed)
 		{
-			FolderNode? old = existing.FirstOrDefault((FolderNode e) => string.Equals(e.Name, n.Name, StringComparison.OrdinalIgnoreCase));
+			FolderNode? old = existing.FirstOrDefault((FolderNode e) => !e.IsArchive && string.Equals(e.Name, n.Name, StringComparison.OrdinalIgnoreCase));
 			if (old != null)
 			{
 				old.Name = n.Name;

@@ -16,16 +16,20 @@ public partial class ConvertWindow : Window
 
 	private readonly ConversionService _service;
 
+	// 圧縮ファイルの中から変換するときの保存先（圧縮ファイルと同じフォルダー）。null なら変換元と同じフォルダー
+	private readonly string? _outputFolder;
+
 	// 保存先を選ぶ画面で上書きの確認が済んだパス（同じ確認を 2 回出さないため）
 	private string? _confirmedPath;
 
-	public ConvertWindow(string sourcePath, ConversionService service)
+	public ConvertWindow(string sourcePath, ConversionService service, string? outputFolder = null, string? displaySource = null)
 	{
 		InitializeComponent();
 		ThemeService.ApplyTitleBar(this);
 		_sourcePath = sourcePath;
 		_service = service;
-		SourcePathBox.Text = sourcePath;
+		_outputFolder = outputFolder;
+		SourcePathBox.Text = displaySource ?? sourcePath;
 		QualitySlider.ValueChanged += delegate
 		{
 			QualityText.Text = ((int)QualitySlider.Value).ToString();
@@ -40,7 +44,7 @@ public partial class ConvertWindow : Window
 	private void UpdateOutputPath()
 	{
 		string targetFormat = (FormatCombo.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "JPG";
-		OutputPathBox.Text = _service.SuggestOutputPath(_sourcePath, targetFormat);
+		OutputPathBox.Text = _service.SuggestOutputPath(_sourcePath, targetFormat, _outputFolder);
 	}
 
 	private void BrowseOutput(object sender, RoutedEventArgs e)
@@ -50,6 +54,7 @@ public partial class ConvertWindow : Window
 		SaveFileDialog saveFileDialog = new SaveFileDialog
 		{
 			FileName = Path.GetFileNameWithoutExtension(_sourcePath),
+			InitialDirectory = _outputFolder ?? "",
 			DefaultExt = "." + text2,
 			Filter = text + " ファイル|*." + text2
 		};

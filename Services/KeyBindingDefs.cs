@@ -7,7 +7,7 @@ namespace PortableView.Services;
 
 public static class KeyBindingDefs
 {
-	public static readonly KeyBindingDef[] All = new KeyBindingDef[35]
+	public static readonly KeyBindingDef[] All = new KeyBindingDef[36]
 	{
 		new KeyBindingDef("NextFile", "次のファイル", "Down, Space"),
 		new KeyBindingDef("PrevFile", "前のファイル", "Up, Back"),
@@ -17,6 +17,7 @@ public static class KeyBindingDefs
 		new KeyBindingDef("NextFolder", "次のフォルダー（同階層）", "Ctrl+Right"),
 		new KeyBindingDef("ParentFolder", "親フォルダーへ（階層を上がる）", "Ctrl+Up"),
 		new KeyBindingDef("EnterFolder", "最初のサブフォルダーへ（階層を下がる）", "Ctrl+Down"),
+		new KeyBindingDef("OpenArchive", "圧縮ファイルの中をフォルダーのように開く", "Return"),
 		new KeyBindingDef("PdfPrevPage", "PDF 前のページ", "Left, PageUp"),
 		new KeyBindingDef("PdfNextPage", "PDF 次のページ", "Right, Next"),
 		new KeyBindingDef("PdfFirstPage", "PDF 先頭ページ", "Ctrl+Home"),
